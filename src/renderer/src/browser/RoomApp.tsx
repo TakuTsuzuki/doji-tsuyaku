@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import type { Lang } from '../../../shared/types'
 import { LANGUAGES } from '../../../shared/browser/protocol'
@@ -24,7 +24,10 @@ export function RoomApp() {
  const [error, setError] = useState(''), [ended, setEnded] = useState(false), [mic, setMic] = useState<'off' | 'starting' | 'on' | 'finishing'>('off')
  const [hearing, setHearing] = useState(false), [copied, setCopied] = useState(false)
  const socket = useRef<WebSocket | null>(null), audio = useRef<RoomAudio | null>(null), canvas = useRef<HTMLCanvasElement>(null)
- const log = useRef<HTMLDivElement>(null), follow = useRef(true)
+ const log = useRef<HTMLDivElement>(null)
+ const [following, setFollowing] = useState(true)
+ const [showOriginal, setShowOriginal] = useState(true)
+ const [panel, setPanel] = useState(false)
  const c = roomCopy[profile.reading === 'ja' || profile.reading === 'de' ? profile.reading : 'en']
  const self = room?.participants.find(p => p.id === room.self)
  const url = room?.invite ? `${location.origin}/#room=${room.invite}` : ''
@@ -97,14 +100,26 @@ export function RoomApp() {
   'room-full': profile.reading === 'ja' ? '参加者の上限に達しました。ホストに不要な参加者を退出させてもらってください。' : profile.reading === 'de' ? 'Das Meeting ist voll. Bitten Sie den Gastgeber, nicht benötigte Teilnehmer zu entfernen.' : 'The meeting is full. Ask the host to remove unused participants.',
   'provider-unreachable': profile.reading === 'ja' ? 'OpenAIに接続できません。しばらくしてから再試行してください。' : profile.reading === 'de' ? 'OpenAI ist nicht erreichbar. Versuchen Sie es später erneut.' : 'Cannot reach OpenAI. Try again shortly.',
  }
- useEffect(() => { if (follow.current && log.current) log.current.scrollTop = log.current.scrollHeight }, [room?.segments])
+ const pending = self?.host ? room?.participants.filter(p => !p.approved).length : 0
+ useLayoutEffect(() => {
+  const el = log.current
+  if (!el || !following) return
+  el.scrollTop = el.scrollHeight
+ }, [following, room?.segments, showOriginal, panel])
+ useEffect(() => {
+  const el = log.current
+  if (!el || !following) return
+  const observer = new ResizeObserver(() => { el.scrollTop = el.scrollHeight })
+  observer.observe(el)
+  return () => observer.disconnect()
+ }, [following, room?.id])
  const profiles = <div className="room-profile">
-  <label>{c.name}<input required maxLength={40} value={profile.name} disabled={!!room} onChange={e => setProfile({ ...profile, name: e.target.value })} autoComplete="nickname" /></label>
+  {!room && <label>{c.name}<input required maxLength={40} value={profile.name} onChange={e => setProfile({ ...profile, name: e.target.value })} autoComplete="nickname" /></label>}
   <label>{c.spoken}<select value={profile.spoken} disabled={mic !== 'off' || (!!room && !online)} onChange={e => change({ ...profile, spoken: e.target.value as Lang })}>{LANGUAGES.map(l => <option key={l} value={l}>{names[l]}</option>)}</select></label>
   <label>{c.reading}<select value={profile.reading} disabled={mic !== 'off' || (!!room && !online)} onChange={e => change({ ...profile, reading: e.target.value as Lang })}>{LANGUAGES.map(l => <option key={l} value={l}>{names[l]}</option>)}</select></label>
  </div>
- return <div className="room-app" lang={profile.reading}>
-  <header className="room-header"><div><h1>{c.title}</h1><p>{c.subtitle}</p></div><span className="room-tag">Web · 日本語 / Deutsch / English</span></header>
+ return <div className={room ? 'room-app room-active' : 'room-app'} lang={profile.reading}>
+  {!room && <header className="room-header"><div><h1>{c.title}</h1><p>{c.subtitle}</p></div><span className="room-tag">Web · 日本語 / Deutsch / English</span></header>}
   {error && <div className="room-error" role="alert">{messages[error] ?? errorText}</div>}
   {!room && <form className="room-card room-lobby" onSubmit={enter}><h2>{invite ? c.join : c.host}</h2>{profiles}
    {!invite && <><label>{c.key}<input type="password" value={key} required autoComplete="off" onChange={e => setKey(e.target.value)} placeholder="sk-…" /></label>{inviteRequired && <label>{c.inviteKey}<input type="password" value={accessKey} required autoComplete="off" onChange={e => setAccessKey(e.target.value)} /></label>}<p>{c.keyNote}</p></>}
@@ -112,25 +127,52 @@ export function RoomApp() {
    <p>{c.budget}</p><a href="/?solo=1">{c.solo}</a>
   </form>}
   {room && <>
-   <section className="room-card room-toolbar">{profiles}<div className="room-buttons">
+   <header className="room-toolbar">
+    <h1>{c.title}</h1>
     {!ended && !online && <button onClick={() => void resume()} disabled={busy}>{c.reconnect}</button>}
     <button className="primary" disabled={!online || !self?.approved || mic === 'finishing'} onClick={() => { if (mic === 'off') { setMic('starting'); audio.current?.start() } else { setMic('finishing'); audio.current?.finish() } }}>{mic === 'off' ? c.mic : c.stop}</button>
-    <span role="status">{mic === 'on' ? c.speaking : mic === 'starting' ? c.starting : c.stopped}</span>
+    <span className="room-mic-state" role="status">{mic === 'on' ? c.speaking : mic === 'starting' ? c.starting : c.stopped}</span>
     <label className="room-check"><input type="checkbox" checked={hearing} disabled={!online || !self?.approved} onChange={e => { const value = e.target.checked; setHearing(value); void audio.current?.hear(value).catch(() => { setError('audio-failed'); setHearing(false) }) }} />{c.hear}</label>
-    <button disabled={!room.segments.length} onClick={() => download('同時通訳-transcript.txt', room.segments.map(s => `${new Date(s.at).toLocaleTimeString()} ${s.name} (${names[s.lang]})\n${s.text}${s.lang !== profile.reading ? `\n${s.translations[profile.reading] ?? ''}` : ''}`).join('\n\n'))}>{c.export}</button>
+    <button className="room-panel-toggle" aria-expanded={panel} aria-controls="room-options" onClick={() => setPanel(!panel)}>
+     {panel ? c.transcript : c.options}{!!pending && <b> · {pending}</b>}
+    </button>
     {!ended && <button className="danger" disabled={!online} onClick={() => { if (!self?.host || confirm(c.endConfirm)) act({ type: self?.host ? 'end' : 'leave' }) }}>{self?.host ? c.end : c.leave}</button>}
-   </div><p>{c.headphones}</p><p>{c.expires}: {new Date(room.expiresAt).toLocaleTimeString()} · {Math.ceil(room.audioSeconds / 60)} / {room.maxAudioSeconds / 60} min</p></section>
+   </header>
    {ended && <div className="room-card" role="status"><span>{c.ended}</span> <a href="/">{c.newMeeting}</a></div>}
    {!self?.approved && !ended && <p className="room-card" role="status">{c.waiting}</p>}
-   <div className="room-layout"><aside>
-    {self?.host && !ended && <section className="room-card"><h2>{c.share}</h2><canvas ref={canvas} aria-label="QR" /><input aria-label={c.share} value={url} readOnly onFocus={e => e.target.select()} /><button onClick={() => void navigator.clipboard.writeText(url).then(() => setCopied(true)).catch(() => setError('clipboard-failed'))}>{copied ? c.copied : c.copy}</button><button disabled={!online} onClick={() => { setCopied(false); act({ type: 'rotate' }) }}>{c.rotate}</button></section>}
+   <div className={panel ? 'room-layout panel-open' : 'room-layout'}>
+    <aside id="room-options">
+     <section className="room-card">{profiles}</section>
     <section className="room-card"><h2>{c.participants} · {room.participants.length}</h2>{room.participants.map(p => <div className="room-person" key={p.id}><strong>{p.name}{p.host ? ' ★' : ''}</strong><span>{names[p.spoken]} → {names[p.reading]} {p.speaking ? '●' : p.online ? '○' : '—'}</span>{self?.host && !p.host && <div>{!p.approved && <button disabled={!online} onClick={() => act({ type: 'approve', participantId: p.id })}>{c.approve}</button>}<button disabled={!online} onClick={() => act({ type: 'remove', participantId: p.id })}>{c.remove}</button></div>}</div>)}</section>
-   </aside><main className="room-card room-conversation"><h2>{c.transcript}</h2><p>{c.history}</p><p>{c.downloadNote}</p>{!room.segments.length && <div className="room-empty">{c.empty}</div>}
-    <div ref={log} className="room-log" role="log" aria-live="polite" aria-relevant="additions text" onScroll={() => { const el = log.current; if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }}>{room.segments.map(s => <article className={`room-turn ${s.final ? '' : 'draft'}`} key={s.id} data-speaker={s.name}><header><strong>{s.name}</strong><time>{new Date(s.at).toLocaleTimeString()}</time></header>
-     <p lang={profile.reading} className="room-translation">{s.lang === profile.reading ? s.text : s.translations[profile.reading] || (s.failed ? c.unavailable : s.final ? s.targets.includes(profile.reading) ? c.translating : s.text : '…')}</p>
-     {s.lang !== profile.reading && <p className="room-original" lang={s.lang}><span>{c.original} · {names[s.lang]}</span>{s.text}</p>}
-    </article>)}</div>
-   </main></div>
+    {self?.host && !ended && <section className="room-card"><h2>{c.share}</h2><canvas ref={canvas} aria-label="QR" /><input aria-label={c.share} value={url} readOnly onFocus={e => e.target.select()} /><button onClick={() => void navigator.clipboard.writeText(url).then(() => setCopied(true)).catch(() => setError('clipboard-failed'))}>{copied ? c.copied : c.copy}</button><button disabled={!online} onClick={() => { setCopied(false); act({ type: 'rotate' }) }}>{c.rotate}</button></section>}
+     <section className="room-card room-tips"><p>{c.headphones}</p><p>{c.expires}: {new Date(room.expiresAt).toLocaleTimeString()} · {Math.ceil(room.audioSeconds / 60)} / {room.maxAudioSeconds / 60} min</p><p>{c.history}</p><p>{c.downloadNote}</p></section>
+    </aside>
+    <main className="room-conversation">
+     <div className="room-log-head">
+      <h2>{c.transcript}</h2>
+      <label className="room-check"><input type="checkbox" checked={showOriginal} onChange={e => setShowOriginal(e.target.checked)} />{c.original}</label>
+      {!following && <button className="room-latest" onClick={() => setFollowing(true)}>↓ {c.latest}</button>}
+    <button disabled={!room.segments.length} onClick={() => download('同時通訳-transcript.txt', room.segments.map(s => `${new Date(s.at).toLocaleTimeString()} ${s.name} (${names[s.lang]})\n${s.text}${s.lang !== profile.reading ? `\n${s.translations[profile.reading] ?? ''}` : ''}`).join('\n\n'))}>{c.export}</button>
+     </div>
+     <div ref={log} className="room-log" role="log" aria-label={c.transcript} tabIndex={0} aria-live="polite" aria-relevant="additions text"
+      onScroll={e => { const el = e.currentTarget; setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 4) }}>
+      {!room.segments.length && <div className="room-empty">{c.empty}</div>}
+      {room.segments.map(s => {
+       const same = s.lang === profile.reading
+       const translated = s.translations[profile.reading]
+       const originalOnly = same || (!translated && s.final && !s.failed && !s.targets.includes(profile.reading))
+       return <article className={`room-turn ${s.final ? '' : 'draft'}`} key={s.id} data-speaker={s.name}>
+        <time>{new Date(s.at).toLocaleTimeString([], { hour12: false })}</time>
+        <strong className={s.participantId === room.self ? 'room-me' : ''}>{s.name}</strong>
+        <div className="room-text">
+         <span lang={originalOnly ? s.lang : profile.reading} className="room-translation">{originalOnly ? s.text : translated || (s.failed ? c.unavailable : s.final ? c.translating : '…')}</span>
+         {!originalOnly && (showOriginal || !translated) && <span className="room-original" lang={s.lang} title={c.original + ' · ' + names[s.lang]}>{s.text}</span>}
+        </div>
+       </article>
+      })}
+     </div>
+    </main>
+   </div>
   </>}
  </div>
 }

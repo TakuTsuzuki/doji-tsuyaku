@@ -106,3 +106,100 @@ test('three independent browsers share original voices and read Japanese, German
   expect(errors).toEqual([])
  } finally { await Promise.all(contexts.map(c => c.close())) }
 })
+
+test('short turns fit in the viewport and new subtitles respect the reading position', async ({ browser }) => {
+ const page = await browser.newPage({ locale: 'ja-JP', viewport: { width: 1366, height: 768 } })
+ const participants = ['葵', 'Lea', 'Mira'].map((name, i) => ({
+  id: String(i), name, spoken: ['ja', 'de', 'en'][i], reading: ['ja', 'de', 'en'][i],
+  host: !i, approved: true, online: true, speaking: false,
+ }))
+ const lines = [
+  ['では、展示会の準備状況を確認しましょう。'],
+  ['会場はもう決まりましたか？', 'Steht der Veranstaltungsort schon fest?'],
+  ['駅前のホールを押さえました。', 'I booked the hall by the station.'],
+  ['何人ほど入れますか？'],
+  ['着席で80人です。', 'Wir haben 80 Sitzplätze.'],
+  ['今の申し込みは52人です。', 'We have 52 registrations so far.'],
+  ['それなら少し余裕がありますね。'],
+  ['受付は何時からですか？', 'Wann beginnt der Einlass?'],
+  ['午前9時に開ける予定です。', 'We plan to open at nine.'],
+  ['機材の確認はその前に済ませたいです。'],
+  ['8時から会場に入れます。', 'Wir können ab acht in den Saal.'],
+  ['私も8時に行きます。', 'I’ll be there at eight too.'],
+  ['受付は私が担当します。'],
+  ['名札は私が用意します。', 'Ich kümmere mich um die Namensschilder.'],
+  ['参加者リストはいつ必要ですか？', 'When do you need the guest list?'],
+  ['金曜日までに確定させましょう。'],
+  ['分かりました。', 'Alles klar.'],
+  ['変更があれば連絡します。', 'I’ll let you know if anything changes.'],
+  ['次の打ち合わせはいつにしますか？'],
+  ['火曜日なら空いています。', 'Am Dienstag habe ich Zeit.'],
+  ['午後3時はいかがですか？', 'How about 3 pm?'],
+  ['はい、その時間でお願いします。'],
+  ['では会議室を予約します。', 'Dann reserviere ich den Raum.'],
+  ['資料は私が送ります。', 'I’ll send the slides.'],
+ ]
+ const turn = (i: number) => {
+  const speaker = participants[i % 3], [ja, original] = lines[(i + 12) % lines.length]
+  return { id: String(i), participantId: speaker.id, name: speaker.name, lang: speaker.spoken,
+   text: original || ja, translations: original ? { ja } : {}, targets: original ? ['ja'] : [],
+   final: true, at: new Date(2026, 0, 1, 10, 0, i * 5).getTime() }
+ }
+ let sendTurn!: (i: number, text?: string) => void
+ await page.routeWebSocket('**/api/room-socket', ws => {
+  sendTurn = (i, text) => ws.send(JSON.stringify({ type: 'segment', segment: text ? { ...turn(i), text } : turn(i) }))
+  ws.send(JSON.stringify({ type: 'state', state: {
+   id: 'meeting', self: '0', participants, segments: Array.from({ length: 60 }, (_, i) => turn(i)),
+   expiresAt: new Date(2026, 0, 1, 11).getTime(), audioSeconds: 300, maxAudioSeconds: 10800, invite: 'example',
+  } }))
+ })
+ await page.goto('/')
+ await page.getByLabel('表示名', { exact: true }).fill('葵')
+ await page.getByLabel('OpenAI APIキー', { exact: true }).fill('sk-test-key-never-sent-to-a-provider')
+ await page.getByRole('button', { name: '会議を作成', exact: true }).click()
+ const log = page.getByRole('log')
+ await expect(log.locator('article')).toHaveCount(60)
+ const visible = () => log.evaluate(el => {
+  const box = el.getBoundingClientRect()
+  return Array.from(el.querySelectorAll('article')).filter(row => {
+   const r = row.getBoundingClientRect()
+   return r.top >= Math.max(0, box.top) - 1 && r.bottom <= Math.min(innerHeight, box.bottom) + 1
+  }).length
+ })
+ const atBottom = () => log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2)
+ await expect.poll(atBottom).toBe(true)
+ await page.screenshot({ path: 'verification/reading-desktop.png' })
+ console.log('Desktop complete turns:', await visible())
+ expect(await visible()).toBeGreaterThanOrEqual(18)
+ await log.evaluate(el => { el.scrollTop -= 65 })
+ const latest = page.getByRole('button', { name: /最新へ/ })
+ await expect(latest).toBeVisible()
+ const position = await log.evaluate(el => el.scrollTop)
+ sendTurn(60)
+ await expect(log.locator('article')).toHaveCount(61)
+ expect(await log.evaluate(el => el.scrollTop)).toBe(position)
+ await latest.click()
+ await expect.poll(atBottom).toBe(true)
+ await page.setViewportSize({ width: 390, height: 844 })
+ await expect.poll(atBottom).toBe(true)
+ await page.screenshot({ path: 'verification/reading-mobile.png' })
+ console.log('Mobile complete turns:', await visible())
+ expect(await visible()).toBeGreaterThanOrEqual(10)
+ await page.getByRole('button', { name: '参加者・設定' }).click()
+ await expect(page.getByLabel('読む言語')).toBeVisible()
+ await expect(page.locator('canvas')).toBeVisible()
+ await page.getByRole('button', { name: '会話', exact: true }).click()
+ await expect.poll(atBottom).toBe(true)
+ const originals = page.getByLabel('原文', { exact: true })
+ await originals.uncheck()
+ await expect(log.locator('.room-original')).toHaveCount(0)
+ await expect(log.locator('.room-translation')).toHaveCount(61)
+ await originals.check()
+ await expect(log.locator('.room-original')).toHaveCount(40)
+ const long = 'スクロールして全文を確認できる'.repeat(80)
+ sendTurn(63, long)
+ await expect(log.locator('article').last().locator('.room-translation')).toHaveText(long)
+ await expect.poll(atBottom).toBe(true)
+ expect(await log.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+ await page.close()
+})
