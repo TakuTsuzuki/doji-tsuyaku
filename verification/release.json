@@ -1,0 +1,59 @@
+{
+  "date": "2026-12-15",
+  "status": "development-preview",
+  "syntheticProvider": true,
+  "localPlatform": "macOS",
+  "localBrowser": "Google Chrome",
+  "validated": [
+    "three separate browser contexts: Japanese, German, English",
+    "real AudioWorklet and HTTP/WebSocket",
+    "host admission and isolated guest credentials",
+    "transcript export",
+    "guest reconnect",
+    "meeting end revocation",
+    "individual-mode regression",
+    "synthetic Meet extension audio and raw-mic restoration"
+  ],
+  "notValidated": [
+    "live OpenAI",
+    "physical Mac and Windows microphones",
+    "public deployment",
+    "60 minute run",
+    "real Meet/Teams/Zoom"
+  ],
+  "ci": {
+    "status": "pending"
+  },
+  "unitIntegrationTests": 121,
+  "privacyReview": "Published fixtures are synthetic; same assertion structures retained.",
+  "node": "v26.13.1",
+  "macOS": "27.2",
+  "neonReview": {
+    "route": "Antigravity official agy headless CLI",
+    "design": {
+      "model": "gemini-4-neon-high",
+      "status": "success"
+    },
+    "focusedCode": {
+      "model": "gemini-4-neon-low",
+      "status": "success"
+    },
+    "fullFourFileReview": {
+      "status": "timeout",
+      "limitSeconds": 180
+    },
+    "finding": "Evicted turns could reappear after a delayed translation. Reproduced by a failing regression test, then fixed with membership checks before commit and broadcast."
+  },
+  "cleanNpmCi": true,
+  "localBrowserTests": {
+    "Chrome": 3
+  },
+  "buildSha256": {
+    "dist/public/assets/index-CBODOaw1.js": "29d412e8a8725dc41beaa5a478102a60ca03d72f9ff0af1fa072404d16bb991c",
+    "dist/public/assets/index-DRn9_Ova.css": "ffb273a4d86ea9184052dac98c29c3e4c3c160a2ed0446b977960c384c0296f0",
+    "dist/public/audio-worklet.js": "e68d156cfbb7f3b31584528cd99062c43f2b41212101a023ae7e7028d9d993a1",
+    "dist/public/index.html": "fe6877a8f54ea2e1e1bf223a9058e9b56c90096dbf0270b866a4d911c9b96d3d",
+    "dist/server-metafile.json": "c925950556c36404cb66b5ba462649a346809080fdb826ce711ef392e19dd375",
+    "dist/server.cjs": "50a6a7eb1d2740a72fb1f1e589b10300b985f4223b4c28dd88fdd32cd0783b48"
+  }
+}

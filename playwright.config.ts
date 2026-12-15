@@ -1,0 +1,2 @@
+import {defineConfig} from '@playwright/test'
+export default defineConfig({testDir:'tests/browser',testMatch:['app.spec.ts','extension.spec.ts','rooms.spec.ts'],fullyParallel:false,workers:1,use:{baseURL:'http://127.0.0.1:18787',headless:process.env.JIDO_TEST_HEADED!=='1',channel:process.env.JIDO_TEST_BROWSER_CHANNEL},webServer:{command:'node scripts/fixture-server.mjs',url:'http://127.0.0.1:18787',reuseExistingServer:false,timeout:20000},reporter:'list'})

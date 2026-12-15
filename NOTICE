@@ -1,0 +1,12 @@
+同時通訳
+Copyright (c) 2026 Taku Tsuzuki
+
+Runtime dependencies (licenses verified from installed package manifests):
+- openai: Apache-2.0
+- react: MIT
+- react-dom: MIT
+- ws: MIT
+- qrcode: MIT
+
+Dependency versions are pinned by package-lock.json. Each dependency retains
+its own copyright, license and notices in the installed distribution.
