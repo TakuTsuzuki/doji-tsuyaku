@@ -23,21 +23,21 @@
     "real Meet/Teams/Zoom"
   ],
   "ci": {
-    "status": "macos-latest queued; windows-latest and ubuntu-latest passed",
-    "run": "https://github.com/TakuTsuzuki/doji-tsuyaku/actions/runs/49579556046",
-    "revision": "94913897745c4a0fef71ab7d8f34372cbf978b71",
+    "run": "https://github.com/TakuTsuzuki/doji-tsuyaku/actions/runs/49666076654",
+    "revision": "739319cf23a4932d214be5921c5b0382377cb5d3",
+    "status": "Windows and Linux passed; macOS runner queued when recorded",
     "platforms": [
       "windows-latest",
       "ubuntu-latest"
     ],
     "perPlatform": {
       "typecheck": "passed",
-      "tests": 121,
+      "tests": 122,
       "build": "passed",
-      "browserTests": 4
+      "browserTests": 5
     }
   },
-  "unitIntegrationTests": 121,
+  "unitIntegrationTests": 122,
   "privacyReview": "Published fixtures are synthetic; same assertion structures retained.",
   "node": "v26.13.1",
   "macOS": "27.2",
@@ -59,13 +59,14 @@
   },
   "cleanNpmCi": true,
   "localBrowserTests": {
-    "Chrome": 4
+    "Chrome": 5,
+    "Edge": 1
   },
   "buildSha256": {
-    "dist/public/assets/index-CM2rdxdR.js": "897a07c0d7fb12e2e3e31918f10b0af9954c133472512ac10732115139c547d2",
+    "dist/public/assets/index-DGoDNfDq.js": "c0eb90fbe18877d9b1537e5c4e44188329efce5aceabde3e077d5807ffd850d7",
     "dist/public/assets/index-WPN8FbCO.css": "33432400017721f56fc57b98445ebd103ffabf8d1c07d5e2aba9fb591aff52b1",
     "dist/public/audio-worklet.js": "e68d156cfbb7f3b31584528cd99062c43f2b41212101a023ae7e7028d9d993a1",
-    "dist/public/index.html": "cb66c8ad4493f3d844dddf46c6b8765ebd84ccd2d201bdf9b950546ffa1d5b63",
+    "dist/public/index.html": "b83e7a8aff029b7fdf476dd57f14b3963051a8120077605d992dc10aa6936298",
     "dist/server-metafile.json": "c925950556c36404cb66b5ba462649a346809080fdb826ce711ef392e19dd375",
     "dist/server.cjs": "50a6a7eb1d2740a72fb1f1e589b10300b985f4223b4c28dd88fdd32cd0783b48"
   },
@@ -104,6 +105,47 @@
       "ubuntu-latest": [
         20,
         15
+      ]
+    }
+  },
+  "longTurns": {
+    "fixture": "Synthetic sensor review, repeated 6 times. Twelve earlier turns followed by 41 incremental text updates, a final original and a delayed translation. Layout test uses a simulated socket.",
+    "originalCharacters": 4200,
+    "translatedCharacters": 1301,
+    "firstTranslationLinePxFromLogTop": {
+      "1366x768": {
+        "before": -656,
+        "after": 5
+      },
+      "390x844": {
+        "before": -2617,
+        "after": 6
+      }
+    },
+    "checks": [
+      "No horizontal overflow",
+      "A new turn does not displace reading",
+      "Translation arriving after next speaker starts",
+      "Jump to latest",
+      "Independent room test with 119 intermediate updates, a 12000-unit final and two synthetic translation targets; 12001 units stops capture"
+    ],
+    "notValidated": [
+      "Uninterrupted real speech",
+      "Provider turn detection and latency",
+      "Technical translation accuracy and completeness"
+    ],
+    "localBrowsers": [
+      "Chrome",
+      "Edge"
+    ],
+    "ciFirstLinePxDesktopAndNarrow": {
+      "windows-latest": [
+        4,
+        4
+      ],
+      "ubuntu-latest": [
+        5,
+        5
       ]
     }
   }

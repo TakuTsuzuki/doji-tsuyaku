@@ -45,6 +45,10 @@ The individual interpreter, writing and minutes tools remain available at `/?sol
 
 The timestamp, speaker, subtitle and original share a row when space allows. Longer text wraps without truncation. Clear **Original** to hide the second text once a translation is available. Scroll up to read earlier turns and select **↓ Latest** to resume following the conversation. On narrow screens, **People & settings** opens the language, participant and invite controls.
 
+When a newly translated turn is taller than the conversation pane, the view pauses at its first line. New speech can still arrive. Scroll to the bottom or select **↓ Latest** to resume. [Desktop example](verification/long-turn-1366.png) · [Narrow screen](verification/long-turn-390.png)
+
+Translation waits for the recognizer to finalize an utterance. An uninterrupted explanation may therefore appear in the original language for a long time. A single recognition update above 12,000 UTF-16 code units stops that speaker’s capture. The translation request has a 30-second timeout after it starts. The synthetic long-text checks do not establish actual speech segmentation, accuracy, or latency.
+
 [Desktop before](verification/reading-before.png) · [Desktop after](verification/reading-desktop.png) · [Mobile layout](verification/reading-mobile.png)
 
 | Speaker | Japanese reader | German reader | English reader |
@@ -173,7 +177,7 @@ npm run test:browser
 
 To use installed Chrome locally, set `JIDO_TEST_BROWSER_CHANNEL=chrome` in your shell. Tests inject a synthetic provider and synthetic microphone; they still exercise actual AudioWorklet, HTTP, cookies, WebSockets, React rendering and lifecycle. Production has no synthetic-provider environment switch.
 
-[CI on Windows and Linux](https://github.com/TakuTsuzuki/doji-tsuyaku/actions/runs/49579556046) passed type checking, 121 tests, the build and four browser tests on each OS. The same checks passed locally on macOS with Chrome. The three-language test checks all nine speaker and reader combinations using a synthetic provider. See the [verification record](verification/release.json).
+Local macOS and [Windows and Linux CI](https://github.com/TakuTsuzuki/doji-tsuyaku/actions/runs/49666076654) passed type checking, 122 tests, the build and five browser tests. The long-turn test also passed on Edge on macOS. The three-language test checks all nine speaker and reader combinations using a synthetic provider. See the [verification record](verification/release.json).
 
 Required before a production-complete claim:
 
