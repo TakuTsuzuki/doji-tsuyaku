@@ -78,6 +78,29 @@ describe('shared room authority and multilingual delivery', () => {
     expect(new Set(rows.map(row => row.participantId))).toEqual(new Set([f.host.id, german.id, english.id]))
   })
 
+  it('keeps a continuous technical explanation intact through partial updates and two target languages', async () => {
+    const f = fixture()
+    const speaker = f.join(profile('Researcher', 'en')), german = f.join(profile('Reviewer', 'de'))
+    for (const member of [speaker, german]) await f.approve(member)
+    await f.rooms.command(speaker, { type: 'start' })
+    const text = 'The measured offset is 0.18 mm, not 1.8 mm. '.repeat(300).slice(0, 11992) + 'END-2026'
+    expect(text).toHaveLength(12000)
+    for (let n = 100; n < text.length; n += 100) f.emit(0, text.slice(0, n), 'report', false)
+    expect(f.translations).toHaveLength(0)
+    f.emit(0, text, 'report')
+    await f.settle()
+    expect(f.translations.map(t => t.target).sort()).toEqual(['de', 'ja'])
+    for (const member of [f.host, speaker, german]) {
+      const rows = f.rooms.state(member).segments
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ text, final: true, translations: { ja: 'ja: ' + text, de: 'de: ' + text } })
+    }
+    f.emit(0, text + 'x', 'over-limit')
+    expect(f.rooms.state(speaker).segments).toHaveLength(1)
+    expect(f.captures[0].signal.aborted).toBe(true)
+    expect(f.translations).toHaveLength(2)
+  })
+
   it('binds host controls to the membership room and strips forged profile authority', async () => {
     const f = fixture(), guest = f.join(profile('B', 'de'))
     const otherOwner: Access = { ...f.owner, key: 'sk-other-owner', abort: new AbortController(), sockets: new Set() }

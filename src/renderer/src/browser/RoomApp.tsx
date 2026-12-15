@@ -100,13 +100,35 @@ export function RoomApp() {
   'room-full': profile.reading === 'ja' ? '参加者の上限に達しました。ホストに不要な参加者を退出させてもらってください。' : profile.reading === 'de' ? 'Das Meeting ist voll. Bitten Sie den Gastgeber, nicht benötigte Teilnehmer zu entfernen.' : 'The meeting is full. Ask the host to remove unused participants.',
   'provider-unreachable': profile.reading === 'ja' ? 'OpenAIに接続できません。しばらくしてから再試行してください。' : profile.reading === 'de' ? 'OpenAI ist nicht erreichbar. Versuchen Sie es später erneut.' : 'Cannot reach OpenAI. Try again shortly.',
  }
+ const previousTurns = useRef<RoomState['segments']>([])
  const pending = self?.host ? room?.participants.filter(p => !p.approved).length : 0
  useLayoutEffect(() => {
   const el = log.current
-  if (!el || !following) return
+  if (!el || !room || !el.clientHeight) return
+  const previous = previousTurns.current
+  previousTurns.current = room.segments
+  if (!following) return
+
+  // A late translation is inserted above its original. Following the very end
+  // of a screenful of source text would hide the entire new translation.
+  if (previous !== room.segments) {
+   const translated = new Set(previous.filter(s => s.translations[profile.reading]).map(s => s.id))
+   const last = room.segments.length - 1
+   const first = previous.length ? 0 : Math.max(0, last)
+   for (let i = last; i >= first; i--) {
+    const segment = room.segments[i]
+    if (!segment.translations[profile.reading] || translated.has(segment.id)) continue
+    const row = el.children[i]
+    if (row.clientHeight > el.clientHeight) {
+     el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top
+     setFollowing(false)
+     return
+    }
+   }
+  }
   el.scrollTop = el.scrollHeight
- }, [following, room?.segments, showOriginal, panel])
- useEffect(() => {
+ }, [following, room?.segments, profile.reading, showOriginal, panel])
+ useLayoutEffect(() => {
   const el = log.current
   if (!el || !following) return
   const observer = new ResizeObserver(() => { el.scrollTop = el.scrollHeight })

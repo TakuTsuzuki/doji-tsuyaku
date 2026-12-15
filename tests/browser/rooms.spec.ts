@@ -203,3 +203,83 @@ test('short turns fit in the viewport and new subtitles respect the reading posi
  expect(await log.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
  await page.close()
 })
+
+test('long technical turns keep their translation in view and preserve reading position', async ({ browser }) => {
+ const source = [
+  'We compared the prototype and the reference sensor under the same conditions. The average difference was 0.18 mm, but the largest deviation appeared only after the enclosure warmed up.',
+  'The sample size is still too small to conclude that the change is significant. Please keep the raw measurements and do not round the values before calculating the confidence interval.',
+  'For the next review, we need to separate calibration drift from random noise. The two instruments were calibrated on different days, and the clock on the second unit was 250 ms behind.',
+  'Please do not change the acceptance threshold yet. We will decide whether to update the design once both teams reproduce the result independently.',
+ ].join(' ')
+ const translation = '試作機と基準センサーを同じ条件で比較しました。平均差は0.18 mmでしたが、最大のずれが出たのは筐体が温まった後だけです。標本数が少ないため、有意差があるとはまだ言えません。生の測定値を残し、信頼区間の計算前に数値を丸めないでください。次回は校正のずれとランダムノイズを切り分けます。2台の校正日は異なり、2台目の時計は250 ms遅れていました。合否の基準はまだ変えません。両チームが独立に再現できた段階で設計変更を判断します。'
+ const turn = (i: number, n = 1) => ({
+  id: String(i), participantId: 'b', name: 'Alex', lang: 'en', text: source.repeat(n),
+  translations: { ja: '第' + i + '報　' + translation.repeat(n) }, targets: ['ja'], final: true, at: new Date(2026, 0, 1, 10, i).getTime(),
+ })
+ for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 }]) {
+  const page = await browser.newPage({ locale: 'ja-JP', viewport })
+  // This layout fixture does not create live sessions or consume the per-client room quota.
+  await page.route('**/api/session', route => route.fulfill({ json: { ok: true } }))
+  await page.route('**/api/rooms', route => route.fulfill({ json: { ok: true } }))
+  let send!: (turn: object) => void
+  await page.routeWebSocket('**/api/room-socket', ws => {
+   send = segment => ws.send(JSON.stringify({ type: 'segment', segment }))
+   ws.send(JSON.stringify({ type: 'state', state: {
+    id: 'meeting', self: 'a', participants: ['a', 'b'].map((id, i) => ({
+     id, name: i ? 'Alex' : '葵', spoken: i ? 'en' : 'ja', reading: 'ja', host: !i, approved: true, online: true, speaking: false,
+    })), segments: Array.from({ length: 12 }, (_, i) => turn(i)), expiresAt: Date.now() + 300000, audioSeconds: 300, maxAudioSeconds: 10800,
+   } }))
+  })
+  await page.goto('/')
+  await page.getByLabel('表示名', { exact: true }).fill('葵')
+  await page.getByLabel('OpenAI APIキー', { exact: true }).fill('sk-test-key-never-sent-to-a-provider')
+  await page.getByRole('button', { name: '会議を作成', exact: true }).click()
+  const log = page.getByRole('log'), rows = log.locator('article')
+  await expect(rows).toHaveCount(12)
+  const long = turn(12, 6)
+  for (let length = 100; length < long.text.length; length += 100)
+   send({ ...long, text: long.text.slice(0, length), final: false, translations: {} })
+  send({ ...long, translations: {} })
+  await expect(rows.last().locator('.room-original')).toHaveText(long.text)
+  send(long)
+  await expect(rows).toHaveCount(13)
+  await expect(rows.last().locator('.room-translation')).toHaveText(long.translations.ja)
+  const firstLine = () => log.evaluate(el => {
+   const range = document.createRange()
+   range.selectNodeContents(el.querySelector('article:last-child .room-translation')!)
+   const line = range.getClientRects()[0], box = el.getBoundingClientRect()
+   return Math.round(line.top - box.top)
+  })
+  console.log(viewport.width, long.text.length, long.translations.ja.length, 'first translated line relative to log', await firstLine())
+  await page.screenshot({ path: 'verification/long-turn-' + viewport.width + '.png' })
+  expect(await firstLine()).toBeGreaterThanOrEqual(0)
+  expect(await firstLine()).toBeLessThan(100)
+  const latest = page.getByRole('button', { name: /最新へ/ })
+  await expect(latest).toBeVisible()
+  const translationRow = rows.nth(12).locator('.room-translation')
+  const rowTop = () => translationRow.evaluate(el => el.getBoundingClientRect().top)
+  const before = await rowTop()
+  send(turn(13))
+  await expect(rows).toHaveCount(14)
+  expect(await rowTop()).toBeCloseTo(before, 0)
+  await latest.click()
+  const atBottom = () => log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2)
+  await expect.poll(atBottom).toBe(true)
+  const next = turn(14, 6)
+  send({ ...next, translations: {} })
+  send({ ...turn(15), final: false, translations: {} })
+  await expect(rows).toHaveCount(16)
+  send(next)
+  await expect(rows.nth(14).locator('.room-translation')).toHaveText(next.translations.ja)
+  await expect(latest).toBeVisible()
+  expect(Math.abs(await rows.nth(14).evaluate(el => el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top))).toBeLessThan(2)
+  await log.evaluate(el => { el.scrollTop = 100 })
+  send(turn(15, 4))
+  await expect(rows.last().locator('.room-translation')).toHaveText(turn(15, 4).translations.ja)
+  expect(await log.evaluate(el => el.scrollTop)).toBe(100)
+  await latest.click()
+  await expect.poll(atBottom).toBe(true)
+  expect(await log.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.close()
+ }
+})
