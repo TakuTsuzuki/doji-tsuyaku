@@ -23,21 +23,22 @@
     "real Meet/Teams/Zoom"
   ],
   "ci": {
-    "run": "https://github.com/TakuTsuzuki/doji-tsuyaku/actions/runs/49666076654",
-    "revision": "739319cf23a4932d214be5921c5b0382377cb5d3",
-    "status": "Windows and Linux passed; macOS runner queued when recorded",
+    "run": "https://github.com/TakuTsuzuki/doji-tsuyaku/actions/runs/49676581172",
+    "revision": "c0fe3af25a58a2dea8fe1d6b879cde220e1040bb",
+    "status": "passed",
     "platforms": [
+      "macos-latest",
       "windows-latest",
       "ubuntu-latest"
     ],
     "perPlatform": {
       "typecheck": "passed",
-      "tests": 122,
+      "tests": 131,
       "build": "passed",
-      "browserTests": 5
+      "browserTests": 6
     }
   },
-  "unitIntegrationTests": 122,
+  "unitIntegrationTests": 131,
   "privacyReview": "Published fixtures are synthetic; same assertion structures retained.",
   "node": "v26.13.1",
   "macOS": "27.2",
@@ -55,20 +56,21 @@
       "status": "timeout",
       "limitSeconds": 180
     },
-    "finding": "Evicted turns could reappear after a delayed translation. Reproduced by a failing regression test, then fixed with membership checks before commit and broadcast."
+    "finding": "Evicted turns could reappear after a delayed translation. Reproduced by a failing regression test, then fixed with membership checks before commit and broadcast.",
+    "scope": "Earlier room review. Does not cover the continuous speech revision."
   },
   "cleanNpmCi": true,
   "localBrowserTests": {
-    "Chrome": 5,
-    "Edge": 1
+    "Chrome": 6,
+    "Edge": 4
   },
   "buildSha256": {
-    "dist/public/assets/index-DGoDNfDq.js": "c0eb90fbe18877d9b1537e5c4e44188329efce5aceabde3e077d5807ffd850d7",
+    "dist/public/assets/index-VXpr1ozZ.js": "04a2151e76dbe3c9f7046e51d2e74a965a326054c23f68b7d89813d393902249",
     "dist/public/assets/index-WPN8FbCO.css": "33432400017721f56fc57b98445ebd103ffabf8d1c07d5e2aba9fb591aff52b1",
     "dist/public/audio-worklet.js": "e68d156cfbb7f3b31584528cd99062c43f2b41212101a023ae7e7028d9d993a1",
-    "dist/public/index.html": "b83e7a8aff029b7fdf476dd57f14b3963051a8120077605d992dc10aa6936298",
-    "dist/server-metafile.json": "c925950556c36404cb66b5ba462649a346809080fdb826ce711ef392e19dd375",
-    "dist/server.cjs": "50a6a7eb1d2740a72fb1f1e589b10300b985f4223b4c28dd88fdd32cd0783b48"
+    "dist/public/index.html": "d3085d6f7f9e889b76e424f132cd2370887b34292aec7effce22c9bad2337fc2",
+    "dist/server-metafile.json": "43897918d8878e6139a1786e38039b8132a62e464c5d73537416af7b16d65e35",
+    "dist/server.cjs": "155f36ad11209008e9b9c75f4f6c3d5a801db1d815176d7ddfe8905ec4f6b71d"
   },
   "acceptancePlan": {
     "file": "acceptance-ja.md",
@@ -105,6 +107,10 @@
       "ubuntu-latest": [
         20,
         15
+      ],
+      "macos-latest": [
+        20,
+        15
       ]
     }
   },
@@ -127,7 +133,7 @@
       "A new turn does not displace reading",
       "Translation arriving after next speaker starts",
       "Jump to latest",
-      "Independent room test with 119 intermediate updates, a 12000-unit final and two synthetic translation targets; 12001 units stops capture"
+      "Cumulative partials at 12000 and 12001 units, a longer final with two translated targets, and the next turn on the same capture"
     ],
     "notValidated": [
       "Uninterrupted real speech",
@@ -146,7 +152,23 @@
       "ubuntu-latest": [
         5,
         5
+      ],
+      "macos-latest": [
+        5,
+        6
       ]
     }
+  },
+  "continuousSpeech": {
+    "revision": "c0fe3af25a58a2dea8fe1d6b879cde220e1040bb",
+    "provider": "Synthetic. No OpenAI requests or physical microphone.",
+    "stt": "Mock WebSocket with 2400 frames (120 seconds of PCM in accelerated time), six client commits, out-of-order completion and outstanding acknowledgement on stop. A shorter pause triggers an early commit.",
+    "rooms": "Partial recognition triggers German and English drafts. A corrected measurement replaces both. A later clause changes the previous translation using context. Stale output is ignored on correction or cancellation. No-punctuation fallback, duplicate finals, queued work and 60000-unit room cap checked.",
+    "browser": "Real AudioWorklet and room sockets with synthetic input. Three independent contexts see English today corrected to tomorrow in Japanese, German and English. Separate Korean input reaches 12000 and 12001 UTF-16 units, then a final and a second utterance from later audio frames. The microphone track stops on explicit stop.",
+    "notValidated": [
+      "Real-world pause and word boundaries",
+      "End-to-end latency and cost of revisions",
+      "R&D terminology, negations and numerical accuracy with live providers"
+    ]
   }
 }
