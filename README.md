@@ -15,7 +15,7 @@ Speak in your language and read the meeting in yours. The host supplies an OpenA
 
 **Status: development preview.** Live OpenAI quality, real Windows microphone hardware, long meetings and public deployment have not been accepted yet. Do not treat screenshots or CI as proof of those conditions.
 
-![Japanese view of a synthetic three-language meeting](verification/shared-room-ja.png)
+![Japanese view of a synthetic three-language meeting](verification/reading-desktop.png)
 
 ## Start
 
@@ -42,6 +42,10 @@ Never put a participant's API key in `.env`. Keys are entered in the host's brow
 The individual interpreter, writing and minutes tools remain available at `/?solo=1`. The optional [Meet extension](extension/README.md) applies to that mode. It is not required for shared rooms; real Meet interoperability remains unverified.
 
 ## What participants see
+
+The timestamp, speaker, subtitle and original share a row when space allows. Longer text wraps without truncation. Clear **Original** to hide the second text once a translation is available. Scroll up to read earlier turns and select **↓ Latest** to resume following the conversation. On narrow screens, **People & settings** opens the language, participant and invite controls.
+
+[Desktop before](verification/reading-before.png) · [Desktop after](verification/reading-desktop.png) · [Mobile layout](verification/reading-mobile.png)
 
 | Speaker | Japanese reader | German reader | English reader |
 |---|---|---|---|
@@ -169,7 +173,7 @@ npm run test:browser
 
 To use installed Chrome locally, set `JIDO_TEST_BROWSER_CHANNEL=chrome` in your shell. Tests inject a synthetic provider and synthetic microphone; they still exercise actual AudioWorklet, HTTP, cookies, WebSockets, React rendering and lifecycle. Production has no synthetic-provider environment switch.
 
-[CI on macOS, Windows and Linux](https://github.com/TakuTsuzuki/doji-tsuyaku/actions/runs/49521077820) passed type checking, 121 tests, the build and three browser tests on each OS. The three-language test checks all nine speaker and reader combinations using a synthetic provider. See the [verification record](verification/release.json).
+[CI on Windows and Linux](https://github.com/TakuTsuzuki/doji-tsuyaku/actions/runs/49579556046) passed type checking, 121 tests, the build and four browser tests on each OS. The same checks passed locally on macOS with Chrome. The three-language test checks all nine speaker and reader combinations using a synthetic provider. See the [verification record](verification/release.json).
 
 Required before a production-complete claim:
 
