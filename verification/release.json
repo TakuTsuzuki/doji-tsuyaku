@@ -12,7 +12,8 @@
     "guest reconnect",
     "meeting end revocation",
     "individual-mode regression",
-    "synthetic Meet extension audio and raw-mic restoration"
+    "synthetic Meet extension audio and raw-mic restoration",
+    "all nine original and translated subtitle combinations for Japanese, German and English using synthetic responses"
   ],
   "notValidated": [
     "live OpenAI",
@@ -22,7 +23,20 @@
     "real Meet/Teams/Zoom"
   ],
   "ci": {
-    "status": "pending"
+    "status": "passed",
+    "run": "https://github.com/TakuTsuzuki/doji-tsuyaku/actions/runs/49521077820",
+    "revision": "dba8cc3bd95edbc94f34a843688ca27dafefe432",
+    "platforms": [
+      "windows-latest",
+      "macos-latest",
+      "ubuntu-latest"
+    ],
+    "perPlatform": {
+      "typecheck": "passed",
+      "tests": 121,
+      "build": "passed",
+      "browserTests": 3
+    }
   },
   "unitIntegrationTests": 121,
   "privacyReview": "Published fixtures are synthetic; same assertion structures retained.",
@@ -55,5 +69,10 @@
     "dist/public/index.html": "fe6877a8f54ea2e1e1bf223a9058e9b56c90096dbf0270b866a4d911c9b96d3d",
     "dist/server-metafile.json": "c925950556c36404cb66b5ba462649a346809080fdb826ce711ef392e19dd375",
     "dist/server.cjs": "50a6a7eb1d2740a72fb1f1e589b10300b985f4223b4c28dd88fdd32cd0783b48"
+  },
+  "acceptancePlan": {
+    "file": "acceptance-ja.md",
+    "cases": 181,
+    "status": "plan only, not a completed acceptance run"
   }
 }

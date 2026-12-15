@@ -11,6 +11,8 @@ Speak in your language and read the meeting in yours. The host supplies an OpenA
 
 日本語・ドイツ語・英語などで話し、各自が選んだ言語で読むWeb会議です。APIキーを入れるのはホストだけ。ゲストはリンクかQRから参加します。
 
+[実サービスの受入テスト全181項目](verification/acceptance-ja.md)に、日独英の表示例、試験の操作、合格条件、実機での測定方法をまとめています。
+
 **Status: development preview.** Live OpenAI quality, real Windows microphone hardware, long meetings and public deployment have not been accepted yet. Do not treat screenshots or CI as proof of those conditions.
 
 ![Japanese view of a synthetic three-language meeting](verification/shared-room-ja.png)
@@ -167,7 +169,7 @@ npm run test:browser
 
 To use installed Chrome locally, set `JIDO_TEST_BROWSER_CHANNEL=chrome` in your shell. Tests inject a synthetic provider and synthetic microphone; they still exercise actual AudioWorklet, HTTP, cookies, WebSockets, React rendering and lifecycle. Production has no synthetic-provider environment switch.
 
-See the [test workflow](https://github.com/TakuTsuzuki/doji-tsuyaku/actions/workflows/test.yml) and [verification record](verification/release.json).
+[CI on macOS, Windows and Linux](https://github.com/TakuTsuzuki/doji-tsuyaku/actions/runs/49521077820) passed type checking, 121 tests, the build and three browser tests on each OS. The three-language test checks all nine speaker and reader combinations using a synthetic provider. See the [verification record](verification/release.json).
 
 Required before a production-complete claim:
 
