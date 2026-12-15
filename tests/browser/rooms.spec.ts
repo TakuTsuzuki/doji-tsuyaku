@@ -70,6 +70,20 @@ test('three independent browsers share original voices and read Japanese, German
   await english.getByRole('button', { name: 'Start microphone', exact: true }).click()
   await expect(german.locator('[data-speaker="India"] .room-translation')).toHaveText('Wir testen morgen.')
   await english.getByRole('button', { name: 'Stop microphone', exact: true }).click()
+  const readers = [
+   { page: host, speaker: 'Japan', text: '明日、試験を行います。' },
+   { page: german, speaker: 'Germany', text: 'Wir testen morgen.' },
+   { page: english, speaker: 'India', text: 'We will test tomorrow.' },
+  ]
+  for (const reader of readers) {
+   for (const speaker of readers) {
+    const row = reader.page.locator(`[data-speaker="${speaker.speaker}"]`)
+    await expect(row).toHaveCount(1)
+    await expect(row.locator('.room-translation')).toHaveText(reader.text)
+    if (reader === speaker) await expect(row.locator('.room-original')).toHaveCount(0)
+    else await expect(row.locator('.room-original')).toContainText(speaker.text)
+   }
+  }
   const downloaded = english.waitForEvent('download')
   await english.getByRole('button', { name: 'Download transcript' }).click()
   expect((await downloaded).suggestedFilename()).toBe('同時通訳-transcript.txt')
