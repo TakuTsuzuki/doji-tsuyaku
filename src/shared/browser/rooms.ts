@@ -3,7 +3,7 @@ import type { Lang } from '../types'
 
 export interface Profile { name: string; spoken: Lang; reading: Lang }
 export interface Participant extends Profile { id: string; host: boolean; approved: boolean; online: boolean; speaking: boolean }
-export interface RoomSegment { id: string; participantId: string; name: string; lang: Lang; text: string; translations: Partial<Record<Lang, string>>; targets: Lang[]; final: boolean; at: number; failed?: boolean }
+export interface RoomSegment { id: string; participantId: string; name: string; lang: Lang; text: string; translations: Partial<Record<Lang, string>>; targets: Lang[]; pending?: Lang[]; final: boolean; at: number; failed?: boolean }
 export interface RoomState { id: string; self: string; expiresAt: number; participants: Participant[]; segments: RoomSegment[]; invite?: string; audioSeconds: number; maxAudioSeconds: number }
 export type RoomCommand =
  | { type: 'profile'; profile: Profile }

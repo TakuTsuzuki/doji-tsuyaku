@@ -53,7 +53,12 @@ export function RoomApp() {
     if (message.type === 'state') { setRoom(message.state); const me = message.state.participants.find(p => p.id === message.state.self); if (me) setProfile({ name: me.name, spoken: me.spoken, reading: me.reading }) }
     if (message.type === 'segment') setRoom(old => {
      if (!old) return old
-     const segments = old.segments.filter(s => s.id !== message.segment.id).concat(message.segment).sort((a, b) => a.at - b.at).slice(-200)
+     const segments = [...old.segments]
+     const index = segments.findIndex(s => s.id === message.segment.id)
+     if (index >= 0) segments[index] = message.segment
+     else segments.push(message.segment)
+     segments.sort((a, b) => a.at - b.at)
+     if (segments.length > 200) segments.shift()
      return { ...old, segments }
     })
     if (message.type === 'ready') { sounds.serverReady(); setMic(old => old === 'finishing' ? old : 'on') }
@@ -174,7 +179,7 @@ export function RoomApp() {
       <h2>{c.transcript}</h2>
       <label className="room-check"><input type="checkbox" checked={showOriginal} onChange={e => setShowOriginal(e.target.checked)} />{c.original}</label>
       {!following && <button className="room-latest" onClick={() => setFollowing(true)}>↓ {c.latest}</button>}
-    <button disabled={!room.segments.length} onClick={() => download('同時通訳-transcript.txt', room.segments.map(s => `${new Date(s.at).toLocaleTimeString()} ${s.name} (${names[s.lang]})\n${s.text}${s.lang !== profile.reading ? `\n${s.translations[profile.reading] ?? ''}` : ''}`).join('\n\n'))}>{c.export}</button>
+    <button disabled={!room.segments.length} onClick={() => download('同時通訳-transcript.txt', room.segments.map(s => `${new Date(s.at).toLocaleTimeString()} ${s.name} (${names[s.lang]})\n${s.text}${s.lang !== profile.reading ? `\n${s.translations[profile.reading] && (!s.final || s.pending?.includes(profile.reading)) ? '[' + c.draft + '] ' : ''}${s.translations[profile.reading] ?? ''}` : ''}`).join('\n\n'))}>{c.export}</button>
      </div>
      <div ref={log} className="room-log" role="log" aria-label={c.transcript} tabIndex={0} aria-live="polite" aria-relevant="additions text"
       onScroll={e => { const el = e.currentTarget; setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 4) }}>
@@ -182,11 +187,13 @@ export function RoomApp() {
       {room.segments.map(s => {
        const same = s.lang === profile.reading
        const translated = s.translations[profile.reading]
+       const draft = !s.final || s.pending?.includes(profile.reading)
        const originalOnly = same || (!translated && s.final && !s.failed && !s.targets.includes(profile.reading))
-       return <article className={`room-turn ${s.final ? '' : 'draft'}`} key={s.id} data-speaker={s.name}>
+       return <article className={`room-turn ${draft ? 'draft' : ''}`} key={s.id} data-speaker={s.name}>
         <time>{new Date(s.at).toLocaleTimeString([], { hour12: false })}</time>
         <strong className={s.participantId === room.self ? 'room-me' : ''}>{s.name}</strong>
         <div className="room-text">
+         {!same && translated && draft && <small>{c.draft} · </small>}
          <span lang={originalOnly ? s.lang : profile.reading} className="room-translation">{originalOnly ? s.text : translated || (s.failed ? c.unavailable : s.final ? c.translating : '…')}</span>
          {!originalOnly && (showOriginal || !translated) && <span className="room-original" lang={s.lang} title={c.original + ' · ' + names[s.lang]}>{s.text}</span>}
         </div>

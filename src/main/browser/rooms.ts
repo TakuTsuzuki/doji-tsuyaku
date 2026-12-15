@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { accessContext, AttemptLimiter, type Access } from './access'
-import { OpenAiRealtimeStt } from '../pipeline/stt/openaiSpeech'
+import { preview, windows, type Result } from './translationWindows'
+import { OpenAiRealtimeStt, ROOM_TRANSCRIPTION_MODEL } from '../pipeline/stt/openaiSpeech'
 import type { SttSession, SttSessionOptions } from '../pipeline/stt/SttProvider'
 import { LlmTranslator } from '../pipeline/translate/openai'
 import { browserLlm } from '../pipeline/llm'
@@ -11,14 +12,16 @@ import type { Profile, Participant, RoomCommand, RoomEvent, RoomSegment, RoomSta
 
 export interface RoomProvider {
  start(options: SttSessionOptions): Promise<SttSession>
- translate(text: string, target: Lang, signal: AbortSignal): Promise<string>
+ translate(text: string, target: Lang, signal: AbortSignal, context: string): Promise<string>
 }
 const provider: RoomProvider = {
- start: options => new OpenAiRealtimeStt(config.openaiStt).start(options),
- async translate(text, target, signal) {
+ start: options => new OpenAiRealtimeStt({
+  ...config.openaiStt, modelChoice: 'default', models: { ...config.openaiStt.models, default: ROOM_TRANSCRIPTION_MODEL },
+ }).start(options),
+ async translate(text, target, signal, context) {
   let output = ''
   signal = AbortSignal.any([signal, AbortSignal.timeout(30000)])
-  for await (const delta of new LlmTranslator(browserLlm()).translateStream({ text, targetLang: target, mode: 'subtitle', context: '', signal })) {
+  for await (const delta of new LlmTranslator(browserLlm()).translateStream({ text, targetLang: target, mode: 'subtitle', context, signal })) {
    output += delta
    if (output.length > Math.min(24000, text.length * 8 + 1024)) throw new Error('translation-limit')
   }
@@ -26,7 +29,12 @@ const provider: RoomProvider = {
   return output
  },
 }
-interface Capture { id: string; access: Access; started: number; bytes: number; audioCredit: number; lastAudioAt: number; stt?: SttSession; finishing: boolean; timer: ReturnType<typeof setTimeout> }
+interface Revision {
+ segment: RoomSegment; previous?: string; before: string; after: string; source: string
+ streamed: boolean; running: boolean; version: number; request?: AbortController
+ results: Partial<Record<Lang, Result[]>>
+}
+interface Capture { last?: string; id: string; access: Access; started: number; bytes: number; audioCredit: number; lastAudioAt: number; stt?: SttSession; finishing: boolean; timer: ReturnType<typeof setTimeout> }
 interface Member extends Participant { token: string; room: Room; send?: (event: RoomEvent) => void; disconnect?: () => void; capture?: Capture; starts: AttemptLimiter }
 interface Room {
  id: string; invite: string; owner: Access; access: Access; expiresAt: number; createdAt: number
@@ -38,6 +46,7 @@ const secret = () => randomBytes(32).toString('base64url')
 
 /** One process owns a room. Only its host Access can pay; no credential is serialized to a participant. */
 export class Rooms {
+ private revisions = new WeakMap<RoomSegment, Revision>()
  private rooms = new Map<string, Room>()
  private members = new Map<string, Member>()
  constructor(private api: RoomProvider = provider) {}
@@ -151,16 +160,58 @@ export class Rooms {
     onError: () => { if (member.capture === cap) { this.stopCapture(member); member.send?.({ type: 'error', message: 'transcription-failed' }); this.broadcastState(room) } },
     onEvent: event => {
      if (member.capture !== cap || !this.active(room)) return
-     if (event.text.length > 12000) { this.stopCapture(member); member.send?.({ type: 'error', message: 'transcript-limit' }); return }
      const id = `${member.id}-${cap.id}-${event.utteranceId}`
-     const previous = room.segments.get(id)
-     if (previous?.final) return
-     const segment: RoomSegment = { id, participantId: member.id, name: member.name, lang: member.spoken, text: event.text, translations: {}, targets: [], final: event.isFinal, at: cap.started + event.startMs }
-     room.segments.set(id, segment)
+     let segment = room.segments.get(id)
+     if (segment?.final) return
+     if (!event.text.trim()) {
+      // A final transcript may retract a speculative recognition entirely.
+      if (segment && event.isFinal) {
+       this.revisions.get(segment)?.request?.abort()
+       room.segments.delete(id)
+       this.broadcastState(room)
+      }
+      return
+     }
+     if (event.isFinal) room.characters += event.text.length
+     if (room.characters > MAX_CHARACTERS || event.text.length > MAX_CHARACTERS) { this.end(room, 'text-limit'); return }
+     if (!segment) {
+      segment = { id, participantId: member.id, name: member.name, lang: member.spoken, text: '', translations: {}, targets: [], final: false, at: cap.started + event.startMs }
+      room.segments.set(id, segment)
+      this.revisions.set(segment, { segment, previous: cap.last, before: '', after: '', source: '', streamed: false, running: false, version: 0, results: {} })
+      cap.last = id
+     }
+     segment.text = event.text
+     segment.final = event.isFinal
      this.trimHistory(room)
      if (room.segments.size > MAX_SEGMENTS) room.segments.delete(room.segments.keys().next().value!)
+     const revision = this.revisions.get(segment)!
+     revision.streamed ||= !event.isFinal
+     const source = event.isFinal ? event.text : preview(event.text)
+     if (!source && revision.source && !event.text.startsWith(revision.source)) {
+      revision.request?.abort()
+      revision.source = ''
+      segment.translations = {}
+      segment.pending = []
+     }
+     if (source.trim() && (event.isFinal || source !== revision.source)) {
+      const previous = revision.previous && room.segments.get(revision.previous)
+      if (previous) {
+       revision.before = previous.text.slice(-160)
+       const prior = this.revisions.get(previous)!
+       // Revisit a streamed turn once the next clause gives it meaning.
+       // Also repair the context if recognition changes that clause.
+       if (prior.streamed && (!prior.after || (event.isFinal && !source.startsWith(prior.after)))) {
+        prior.after = source.slice(0, 160)
+        if (prior.source && (prior.running || room.pending < 20)) {
+         this.queueTranslation(room, cap, prior, prior.source)
+         this.broadcast(room, { type: 'segment', segment: previous })
+        }
+       }
+      }
+      segment.targets = [...new Set([...room.members.values()].filter(p => p.approved).map(p => p.reading))].filter(l => l !== segment.lang)
+      this.queueTranslation(room, cap, revision, source)
+     }
      this.broadcast(room, { type: 'segment', segment })
-     if (event.isFinal && event.text.trim()) this.queueTranslation(room, segment)
     },
    }))
    if (member.capture !== cap || !this.active(room)) { await cap.stt.close(); return }
@@ -169,31 +220,63 @@ export class Rooms {
    if (member.capture === cap) { this.stopCapture(member); member.send?.({ type: 'error', message: 'transcription-failed' }); this.broadcastState(room) }
   }
  }
- private queueTranslation(room: Room, segment: RoomSegment) {
-  room.characters += segment.text.length
-  if (room.characters > MAX_CHARACTERS) { this.end(room, 'text-limit'); return }
-  if (room.pending >= 20) { segment.failed = true; this.broadcast(room, { type: 'segment', segment }); return }
-  // Snapshot languages at finalization; readers arriving later see the original for earlier turns.
-  const languages = [...new Set([...room.members.values()].filter(p => p.approved).map(p => p.reading))].filter(l => l !== segment.lang)
-  segment.targets = languages
-  this.broadcast(room, { type: 'segment', segment })
+ private queueTranslation(room: Room, cap: Capture, revision: Revision, source: string) {
+  const { segment } = revision
+  if (!segment.targets.length) {
+   revision.request?.abort()
+   segment.translations = {}
+   segment.pending = []
+   return
+  }
+  if (!revision.running && room.pending >= 20) {
+   if (segment.final) { segment.failed = true; segment.translations = {} }
+   return
+  }
+  if (!source.startsWith(revision.source) || (segment.final && source !== revision.source)) revision.request?.abort()
+  revision.source = source
+  revision.version++
+  segment.failed = false
+  segment.pending = [...segment.targets]
+  if (revision.running) return // Coalesce deltas into one next pass per turn.
+  revision.running = true
   room.pending++
   const lane = room.lane++ % room.lanes.length
   room.lanes[lane] = room.lanes[lane].then(async () => {
-   if (!this.active(room) || !room.segments.has(segment.id)) return
-   await Promise.all(languages.map(async target => {
-    if (!this.active(room)) return
-    if (![...room.members.values()].some(p => p.host && p.online)) { segment.failed = true; this.broadcast(room, { type: 'segment', segment }); return }
-    try {
-     const translated = await accessContext.run(room.access, () => this.api.translate(segment.text, target, room.access.abort.signal))
-     if (!this.active(room) || !room.segments.has(segment.id)) return
-     if (translated.length > Math.min(24000, segment.text.length * 8 + 1024)) throw new Error('translation-limit')
-     segment.translations[target] = translated
-     this.trimHistory(room)
-    } catch { segment.failed = true }
-    if (this.active(room) && room.segments.has(segment.id)) this.broadcast(room, { type: 'segment', segment })
-   }))
-  }).catch(() => {}).finally(() => { room.pending-- })
+   try {
+    let version: number
+    do {
+     version = revision.version
+     const request = revision.request = new AbortController()
+     const signal = AbortSignal.any([request.signal, room.access.abort.signal, ...(!segment.final ? [cap.access.abort.signal] : [])])
+     const current = () => !signal.aborted && this.active(room) && room.segments.get(segment.id) === segment
+     if (!current() || !revision.source) return
+     const parts = windows(revision.source, revision.before, revision.after)
+     await Promise.all(segment.targets.map(async target => {
+      const cache = revision.results[target] ??= []
+      try {
+       for (const [i, part] of parts.entries()) {
+        if (!current()) return
+        if (cache[i]?.text === part.text && cache[i].context === part.context) continue
+        if (![...room.members.values()].some(p => p.host && p.online)) throw new Error('host-offline')
+        const output = await accessContext.run(room.access, () => this.api.translate(part.text, target, signal, part.context))
+        if (!current()) return
+        if (!output.trim() || output.length > Math.min(24000, part.text.length * 8 + 1024)) throw new Error('translation-limit')
+        cache[i] = { ...part, output }
+       }
+       cache.length = parts.length
+       segment.translations[target] = cache.map(p => p.output).join(target === 'ja' || target === 'zh' ? '' : ' ')
+       this.trimHistory(room)
+      } catch {
+       if (!current() || version !== revision.version) return
+       segment.failed = true
+       delete segment.translations[target]
+      }
+      if (version === revision.version) segment.pending = segment.pending?.filter(l => l !== target)
+      if (current()) this.broadcast(room, { type: 'segment', segment })
+     }))
+    } while (version !== revision.version)
+   } finally { revision.running = false; room.pending-- }
+  }).catch(() => {})
   room.queue = Promise.all(room.lanes).then(() => {})
  }
  private async finish(member: Member) {

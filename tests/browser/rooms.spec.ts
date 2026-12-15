@@ -68,8 +68,14 @@ test('three independent browsers share original voices and read Japanese, German
   await expect(german.locator('[data-speaker="Germany"] .room-original')).toHaveCount(0)
   await german.getByRole('button', { name: 'Mikrofon stoppen', exact: true }).click()
   await english.getByRole('button', { name: 'Start microphone', exact: true }).click()
-  await expect(german.locator('[data-speaker="India"] .room-translation')).toHaveText('Wir testen morgen.')
+  const preview = host.locator('[data-speaker="India"]')
+  await expect(preview.locator('small')).toHaveText('速報訳 ·')
+  await expect(preview.locator('.room-translation')).toHaveText('今日、試験を行います。')
+  await expect(german.locator('[data-speaker="India"] .room-translation')).toHaveText('Wir testen heute.')
+  await expect(english.locator('[data-speaker="India"] .room-translation')).toHaveText('We will test today.')
   await english.getByRole('button', { name: 'Stop microphone', exact: true }).click()
+  await expect(german.locator('[data-speaker="India"] .room-translation')).toHaveText('Wir testen morgen.')
+  await expect(preview.locator('small')).toHaveCount(0)
   const readers = [
    { page: host, speaker: 'Japan', text: '明日、試験を行います。' },
    { page: german, speaker: 'Germany', text: 'Wir testen morgen.' },
@@ -105,6 +111,27 @@ test('three independent browsers share original voices and read Japanese, German
   expect((await english.request.get('/api/room')).status()).toBe(401)
   expect(errors).toEqual([])
  } finally { await Promise.all(contexts.map(c => c.close())) }
+})
+
+test('audio keeps flowing through 12000 and 12001 characters until an explicit stop', async ({ browser }) => {
+ const page = await browser.newPage({ locale: 'ja-JP' })
+ await syntheticMic(page)
+ await page.goto('/')
+ await page.getByLabel('表示名', { exact: true }).fill('研究チーム')
+ await page.getByLabel('話す言語').selectOption('ko')
+ await page.getByLabel('OpenAI APIキー', { exact: true }).fill('sk-test-key-never-sent-to-a-provider')
+ await page.getByRole('button', { name: '会議を作成', exact: true }).click()
+ await page.getByRole('button', { name: 'マイクを開始', exact: true }).click()
+ const rows = page.getByRole('log').locator('article')
+ await expect(rows).toHaveCount(2)
+ await expect(rows.first().locator('.room-original')).toHaveText('측정 오차는 0.18 mm입니다. '.repeat(700).slice(0, 12000) + '끝입니다.')
+ await expect(rows.first().locator('.room-translation')).toContainText('報告の最後です。')
+ await expect(rows.last().locator('.room-translation')).toHaveText('続けます。')
+ await expect(page.getByRole('alert')).toHaveCount(0)
+ expect(await page.evaluate(() => !!(window as any).micStopped)).toBe(false)
+ await page.getByRole('button', { name: 'マイクを停止', exact: true }).click()
+ await expect.poll(() => page.evaluate(() => (window as any).micStopped)).toBe(true)
+ await page.close()
 })
 
 test('short turns fit in the viewport and new subtitles respect the reading position', async ({ browser }) => {

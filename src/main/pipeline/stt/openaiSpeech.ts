@@ -27,6 +27,8 @@ import { attachWsHeartbeat } from '../wsHeartbeat'
  * クラウドへゼロPCMを注ぎ続けると無音への課金と幻覚の両方を招く)。
  */
 
+export const ROOM_TRANSCRIPTION_MODEL = 'gpt-live-transcribe'
+
 export interface OpenAiSttOptions {
   url: string
   /** モデルはconfigに集約(既定=低コスト/品質側の切替可能) */
@@ -57,8 +59,8 @@ export function buildTranscriptionSessionUpdate(
         input: {
           format: { type: 'audio/pcm', rate: 24000 },
           transcription: { model, ...(language === 'auto' ? {} : { language }) },
-          // サーバVADが発話境界を確定しfinal(completed)を供給する
-          turn_detection: { type: 'server_vad' }
+          // Live transcription streams deltas before a client-side commit.
+          turn_detection: model === ROOM_TRANSCRIPTION_MODEL ? null : { type: 'server_vad' }
         }
       }
     }
@@ -164,7 +166,7 @@ export class OpenAiSttEventMapper {
     this.sessionLang = normalizeLang(sessionLang)
   }
 
-  map(event: OpenAiSttServerEvent): SttEvent | null {
+  map(event: OpenAiSttServerEvent, live = false): SttEvent | null {
     if (event.kind === 'error' || event.kind === 'committed') return null
     if (event.kind === 'speechStarted') {
       const item = this.item(event.itemId)
@@ -194,7 +196,7 @@ export class OpenAiSttEventMapper {
     // completed: 発話確定。以後同じitem_idは来ない前提でクリーンアップ
     this.items.delete(event.itemId)
     const text = event.transcript.trim()
-    if (text.length === 0) return null
+    if (text.length === 0 && !(live && item.text.trim())) return null
     return {
       utteranceId: item.utteranceId,
       text,
@@ -225,6 +227,11 @@ export class OpenAiRealtimeSttSession implements SttSession {
   private readonly preOpen: string[] = []
   /** 送信済み音声時間(ms)。イベント時刻の音声クロック(サンプル数基準) */
   private sentMs = 0
+  private readonly live: boolean
+  private readonly commits = new Map<string, number>()
+  private windowStart = 0
+  private quietMs = 0
+  private voiced = false
   private audioSinceCommit = false
   private readonly pendingItems = new Set<string>()
   private configured = false
@@ -233,7 +240,7 @@ export class OpenAiRealtimeSttSession implements SttSession {
   private terminalEventId = ''
   private terminalSessionUpdate: object = {}
   private checkTerminal(): void {
-    if(this.pendingFlush && !this.terminalUpdatePending && !this.terminalCommitPending && this.pendingItems.size===0)this.resolvePendingFlush()
+    if(this.pendingFlush && !this.terminalUpdatePending && !this.terminalCommitPending && !this.commits.size && this.pendingItems.size===0)this.resolvePendingFlush()
   }
   private pendingFlush: {
     promise: Promise<void>
@@ -252,6 +259,7 @@ export class OpenAiRealtimeSttSession implements SttSession {
   ) {
     this.mapper = new OpenAiSttEventMapper(opts.language, () => this.sentMs)
     const terminal=JSON.parse(JSON.stringify(sessionUpdate))
+    this.live = terminal.session.audio.input.turn_detection === null
     terminal.session.audio.input.turn_detection=null
     this.terminalSessionUpdate=terminal
     const timer = setTimeout(
@@ -298,6 +306,10 @@ export class OpenAiRealtimeSttSession implements SttSession {
       if(raw.type==='conversation.item.input_audio_transcription.failed'){
         this.rejectPendingFlush(new Error('transcription-failed'));this.opts.onError(new Error('transcription-failed'));return
       }
+      if (raw.type === 'error' && raw.error?.code === 'input_audio_buffer_commit_empty' && this.commits.delete(raw.error.event_id)) {
+        this.checkTerminal()
+        return
+      }
       if(raw.type==='error' && this.pendingFlush && this.terminalCommitPending && raw.error?.code==='input_audio_buffer_commit_empty' && raw.error?.event_id===this.terminalEventId){
         this.terminalCommitPending=false;this.checkTerminal();return
       }
@@ -308,7 +320,15 @@ export class OpenAiRealtimeSttSession implements SttSession {
         this.opts.onError(new Error(ev.message))
         return
       }
-      const mapped = this.mapper.map(ev)
+      if (this.live && ev.kind === 'committed') {
+        // Commit acknowledgements are ordered. Transcripts may complete in any order.
+        const entry = this.commits.entries().next().value
+        if (entry) {
+          this.commits.delete(entry[0])
+          this.mapper.map({ kind: 'speechStarted', itemId: ev.itemId, audioStartMs: entry[1] })
+        }
+      }
+      const mapped = this.mapper.map(ev, this.live)
       if (mapped) this.opts.onEvent(mapped)
       if(ev.kind==='committed'||ev.kind==='speechStarted'||ev.kind==='delta')this.pendingItems.add(ev.itemId)
       if(ev.kind==='committed'&&this.terminalCommitPending)this.terminalCommitPending=false
@@ -335,19 +355,38 @@ export class OpenAiRealtimeSttSession implements SttSession {
     // D5: 送るのはセッション中の実キャプチャ音声のみ。ゼロ音声キープアライブは行わない
     const msg = buildAudioAppend(pcm16)
     this.audioSinceCommit = true
-    this.sentMs += (pcm16.byteLength >> 1) / (this.opts.sampleRate / 1000)
+    const ms = (pcm16.byteLength >> 1) / (this.opts.sampleRate / 1000)
+    this.sentMs += ms
     if (this.open && this.ws.readyState === WebSocket.OPEN) this.ws.send(msg)
     else if (!this.open) this.preOpen.push(msg)
+    if (!this.live || !this.open || !ms) return
+
+    // Energy only chooses a boundary. Even quiet input is sent, including
+    // the frame that crosses the deadline. Keep the socket and mic open.
+    let energy = 0
+    for (let i = 0; i < pcm16.length; i += 2) energy += pcm16.readInt16LE(i) ** 2
+    if (energy > 300 ** 2 * (pcm16.length / 2)) {
+      this.voiced = true
+      this.quietMs = 0
+    } else this.quietMs += ms
+    const duration = this.sentMs - this.windowStart
+    if (duration >= 20000 || (this.voiced && this.quietMs >= (duration >= 10000 ? 200 : 550))) this.commitLive()
+  }
+
+  private commitLive(): void {
+    const id = crypto.randomUUID()
+    this.commits.set(id, this.windowStart)
+    this.windowStart = this.sentMs
+    this.audioSinceCommit = this.voiced = false
+    this.quietMs = 0
+    this.ws.send(JSON.stringify({ type: 'input_audio_buffer.commit', event_id: id }))
   }
 
   /** PTT確定等: 現バッファを即時確定(commitでサーバがfinalを返す) */
   flush(): Promise<void> {
-    if (this.closed || !this.audioSinceCommit) return Promise.resolve()
     if (this.pendingFlush) return this.pendingFlush.promise
+    if (this.closed || (!this.audioSinceCommit && !this.commits.size && !this.pendingItems.size)) return Promise.resolve()
     if (this.open && this.ws.readyState === WebSocket.OPEN) {
-      this.audioSinceCommit = false
-      this.terminalEventId=crypto.randomUUID()
-      this.terminalUpdatePending=true
       let resolve!: () => void
       let reject!: (error: Error) => void
       const promise = new Promise<void>((ok, fail) => {
@@ -355,6 +394,14 @@ export class OpenAiRealtimeSttSession implements SttSession {
         reject = fail
       })
       this.pendingFlush = { promise, resolve, reject }
+      if (this.live) {
+        if (this.audioSinceCommit) this.commitLive()
+        this.checkTerminal()
+        return promise
+      }
+      this.audioSinceCommit = false
+      this.terminalEventId=crypto.randomUUID()
+      this.terminalUpdatePending=true
       // Disable automatic commits first; the session.updated acknowledgement orders the final manual commit.
       this.ws.send(JSON.stringify(this.terminalSessionUpdate))
       return promise

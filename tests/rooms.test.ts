@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { preview, windows } from '../src/main/browser/translationWindows'
 import { access, type Access } from '../src/main/browser/access'
 import { Rooms, type RoomProvider } from '../src/main/browser/rooms'
 import type { SttEvent, SttSessionOptions } from '../src/main/pipeline/stt/SttProvider'
@@ -78,7 +79,105 @@ describe('shared room authority and multilingual delivery', () => {
     expect(new Set(rows.map(row => row.participantId))).toEqual(new Set([f.host.id, german.id, english.id]))
   })
 
-  it('keeps a continuous technical explanation intact through partial updates and two target languages', async () => {
+  it('previews clauses, revises a number on the same row, and deduplicates equal updates', async () => {
+    const f = fixture()
+    await f.approve(f.join(profile('B', 'de')))
+    await f.approve(f.join(profile('C', 'en')))
+    await f.rooms.command(f.host, { type: 'start' })
+    f.emit(0, '測定値は0.1', 'a', false)
+    await f.settle()
+    expect(f.translations).toHaveLength(0)
+    const first = '測定値は0.18 mmです。'
+    f.emit(0, first + 'ただし', 'a', false)
+    await f.settle()
+    const id = f.rooms.state(f.host).segments[0].id
+    expect(f.rooms.state(f.host).segments).toMatchObject([{ final: false, translations: { en: 'en: ' + first, de: 'de: ' + first } }])
+    f.emit(0, first + 'ただし室温', 'a', false)
+    await f.settle()
+    expect(f.translations).toHaveLength(2)
+    const extended = first + 'ただし室温の場合だけです。'
+    f.emit(0, extended, 'a', false)
+    await f.settle()
+    expect(f.rooms.state(f.host).segments[0].translations.de).toBe('de: ' + extended)
+    const corrected = extended.replace('0.18', '0.08')
+    f.emit(0, corrected, 'a'); f.emit(0, corrected, 'a')
+    await f.settle()
+    expect(f.rooms.state(f.host).segments).toMatchObject([{ id, text: corrected, final: true, pending: [], translations: { en: 'en: ' + corrected, de: 'de: ' + corrected } }])
+    expect(f.translations).toHaveLength(6)
+    expect(f.host.room.characters).toBe(corrected.length)
+  })
+
+  it('uses a following clause across a live commit to revise the previous translation in place', async () => {
+    const f = fixture({ translate: async (text, _lang, _signal, context) => {
+      if (text === 'The bank.') return context.includes('river') ? '川岸。' : '銀行。'
+      return '川のそばです。'
+    } })
+    const speaker = f.join(profile('B', 'en'))
+    await f.approve(speaker); await f.rooms.command(speaker, { type: 'start' })
+    f.emit(0, 'The bank.', 'a', false); await f.settle()
+    f.emit(0, 'The bank.', 'a'); await f.settle()
+    expect(f.rooms.state(f.host).segments[0].translations.ja).toBe('銀行。')
+    f.emit(0, 'By the river.', 'b', false); await f.settle()
+    expect(f.rooms.state(f.host).segments.map(s => s.translations.ja)).toEqual(['川岸。', '川のそばです。'])
+  })
+
+  it('does not publish an obsolete delayed preview or keep it on final failure', async () => {
+    const answer = deferred<string>(), signals: AbortSignal[] = []
+    const f = fixture({ translate: async (text, _, signal) => {
+      signals.push(signal)
+      if (text === '古い。') return answer.promise
+      if (text === '失敗。') throw new Error('failed')
+      return 'correct'
+    } })
+    await f.approve(f.join(profile('B', 'de')))
+    await f.rooms.command(f.host, { type: 'start' })
+    f.emit(0, '古い。', 'a', false)
+    await vi.waitFor(() => expect(signals).toHaveLength(1))
+    f.emit(0, '新しい。', 'a')
+    expect(signals[0].aborted).toBe(true)
+    answer.resolve('obsolete'); await f.settle()
+    expect(JSON.stringify(f.events)).not.toContain('obsolete')
+    expect(f.rooms.state(f.host).segments[0].translations.de).toBe('correct')
+    f.emit(0, '仮。', 'b', false); await f.settle()
+    f.emit(0, '失敗。', 'b'); await f.settle()
+    expect(f.rooms.state(f.host).segments[1]).toMatchObject({ failed: true, pending: [], translations: {} })
+    expect(f.rooms.state(f.host).segments[1].translations.de).toBeUndefined()
+  })
+
+  it('retracts a discarded draft and does not pay twice for an unchanged in-flight final', async () => {
+    const answer = deferred<string>(), calls: string[] = []
+    const f = fixture({ translate: async text => { calls.push(text); return answer.promise } })
+    await f.approve(f.join(profile('B', 'de')))
+    await f.rooms.command(f.host, { type: 'start' })
+    f.emit(0, '測定中。', 'a', false)
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    f.emit(0, '測定中。', 'a')
+    answer.resolve('Messung läuft.'); await f.settle()
+    expect(calls).toHaveLength(1)
+    expect(f.rooms.state(f.host).segments[0].translations.de).toBe('Messung läuft.')
+    f.emit(0, '推測。', 'b', false); await f.settle()
+    f.emit(0, '', 'b'); await f.settle()
+    expect(f.rooms.state(f.host).segments).toHaveLength(1)
+    expect(f.events.at(-1)).toMatchObject({ type: 'state', state: { segments: [{ text: '測定中。' }] } })
+  })
+
+  it('coalesces a fast speaker and aborts unfinished previews on cancel', async () => {
+    const answer = deferred<string>(), signals: AbortSignal[] = []
+    const f = fixture({ translate: async (_text, _target, signal) => { signals.push(signal); return answer.promise } })
+    await f.approve(f.join(profile('B', 'de')))
+    await f.rooms.command(f.host, { type: 'start' })
+    f.emit(0, '説明。', 'a', false)
+    await vi.waitFor(() => expect(signals).toHaveLength(1))
+    for (let i = 2; i <= 100; i++) f.emit(0, '説明。'.repeat(i), 'a', false)
+    expect(f.host.room.pending).toBe(1)
+    await f.rooms.command(f.host, { type: 'cancel' })
+    expect(signals[0].aborted).toBe(true)
+    answer.resolve('discard'); await f.settle()
+    expect(signals).toHaveLength(1)
+    expect(f.rooms.state(f.host).segments[0].translations.de).toBeUndefined()
+  })
+
+  it('keeps the same microphone and both translations beyond 12000 units and into the next turn', async () => {
     const f = fixture()
     const speaker = f.join(profile('Researcher', 'en')), german = f.join(profile('Reviewer', 'de'))
     for (const member of [speaker, german]) await f.approve(member)
@@ -86,19 +185,54 @@ describe('shared room authority and multilingual delivery', () => {
     const text = 'The measured offset is 0.18 mm, not 1.8 mm. '.repeat(300).slice(0, 11992) + 'END-2026'
     expect(text).toHaveLength(12000)
     for (let n = 100; n < text.length; n += 100) f.emit(0, text.slice(0, n), 'report', false)
-    expect(f.translations).toHaveLength(0)
-    f.emit(0, text, 'report')
+    f.emit(0, text, 'report', false)
     await f.settle()
-    expect(f.translations.map(t => t.target).sort()).toEqual(['de', 'ja'])
+    for (const target of ['de', 'ja']) {
+      const calls = f.translations.filter(t => t.target === target)
+      expect(calls.map(c => c.text).join('')).toBe(preview(text))
+      expect(calls.every(c => c.text.length <= 640)).toBe(true)
+    }
+    const count = f.translations.length
+    f.emit(0, text + 'x', 'report', false)
+    const final = text + 'x. The final result is 0.08 mm.'
+    f.emit(0, final, 'report')
+    await f.settle()
+    expect(f.translations.length - count).toBeLessThanOrEqual(6)
     for (const member of [f.host, speaker, german]) {
       const rows = f.rooms.state(member).segments
       expect(rows).toHaveLength(1)
-      expect(rows[0]).toMatchObject({ text, final: true, translations: { ja: 'ja: ' + text, de: 'de: ' + text } })
+      expect(rows[0]).toMatchObject({ text: final, final: true, pending: [] })
+      expect(rows[0].translations.ja?.replaceAll('ja: ', '')).toBe(final)
+      expect(rows[0].translations.de?.replaceAll(' de: ', '').slice(4)).toBe(final)
     }
-    f.emit(0, text + 'x', 'over-limit')
-    expect(f.rooms.state(speaker).segments).toHaveLength(1)
-    expect(f.captures[0].signal.aborted).toBe(true)
-    expect(f.translations).toHaveLength(2)
+    expect(f.captures[0].signal.aborted).toBe(false)
+    await f.rooms.command(speaker, { type: 'audio', pcm: Buffer.alloc(4800).toString('base64') })
+    expect(f.captures[0].sendAudio).toHaveBeenCalledOnce()
+    f.emit(0, 'Still recording.', 'next')
+    await f.settle()
+    expect(f.rooms.state(speaker).segments[1].translations).toEqual({ de: 'de: Still recording.', ja: 'ja: Still recording.' })
+    expect(speaker.speaking).toBe(true)
+  })
+
+  it('preserves unpunctuated text, numbers and supplementary characters at window edges', () => {
+    expect(preview('The value is 0.18')).toBe('')
+    expect(preview('Wir messen den Abstand, aber')).toBe('Wir messen den Abstand,')
+    expect(preview('次'.repeat(50))).toHaveLength(48)
+    expect(preview('long unpunctuated speech '.repeat(8)).length).toBeGreaterThan(100)
+    const text = '次'.repeat(639) + '🔬' + '語'.repeat(16000)
+    const parts = windows(text, '', '')
+    expect(parts.every(p => !/[\uD800-\uDBFF]$/.test(p.text))).toBe(true)
+    expect(parts.map(p => p.text).join('')).toBe(text)
+  })
+
+  it('charges finalized characters once and retains the aggregate room limit', async () => {
+    const f = fixture()
+    await f.rooms.command(f.host, { type: 'start' })
+    for (const n of [59999, 60000]) f.emit(0, '字'.repeat(n), 'a', false)
+    f.emit(0, '字'.repeat(60000), 'a')
+    expect(f.host.speaking).toBe(true)
+    f.emit(0, '次', 'b')
+    expect(f.events.at(-1)).toEqual({ type: 'ended', reason: 'text-limit' })
   })
 
   it('binds host controls to the membership room and strips forged profile authority', async () => {

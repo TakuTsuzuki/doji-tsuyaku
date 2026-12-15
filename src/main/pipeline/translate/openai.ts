@@ -18,6 +18,8 @@ const LANG_NAME: Record<Lang, string> = {
 }
 
 const subtitleSystem = (target: Lang): string => `あなたは同時通訳者です。与えられた会議の文脈を踏まえ、発話(言語不問)を自然で簡潔な${LANG_NAME[target]}に訳してください。
+- 訳す範囲はutteranceだけ。contextの前後の発話は語義・指示語の判断にだけ使い、訳に加えない
+- 数値、単位、否定、条件、訂正を省略せず、未完の内容を推測で補わない
 - 用語集がある場合は必ずその訳語を使う
 - 一度使った訳語は以後も統一する
 - 発話が既に${LANG_NAME[target]}の場合はそのまま整形して返す
